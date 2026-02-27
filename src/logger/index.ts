@@ -74,32 +74,51 @@ export async function traceStep<T>(
     inputs: Record<string, unknown>,
     fn: () => Promise<T>
 ): Promise<T> {
+    const isTracingEnabled = process.env.LANGCHAIN_TRACING_V2 === 'true';
     const runId = crypto.randomUUID();
     const projectName = process.env.LANGCHAIN_PROJECT || 'banking-rag-pipeline';
 
-    try {
-        await langSmithClient.createRun({
-            id: runId,
-            name,
-            run_type: 'chain',
-            inputs,
-            project_name: projectName,
-            start_time: Date.now(),
-        });
+    if (isTracingEnabled) {
+        try {
+            await langSmithClient.createRun({
+                id: runId,
+                name,
+                run_type: 'chain',
+                inputs,
+                project_name: projectName,
+                start_time: Date.now(),
+            });
+        } catch (err) {
+            logger.warn(`Failed to create LangSmith run: ${err instanceof Error ? err.message : String(err)}`);
+        }
+    }
 
+    try {
         const output = await fn();
 
-        await langSmithClient.updateRun(runId, {
-            outputs: { result: JSON.stringify(output) },
-            end_time: Date.now(),
-        });
+        if (isTracingEnabled) {
+            try {
+                await langSmithClient.updateRun(runId, {
+                    outputs: { result: JSON.stringify(output) },
+                    end_time: Date.now(),
+                });
+            } catch (err) {
+                logger.warn(`Failed to update LangSmith run: ${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
 
         return output;
     } catch (err) {
-        await langSmithClient.updateRun(runId, {
-            error: String(err),
-            end_time: Date.now(),
-        });
+        if (isTracingEnabled) {
+            try {
+                await langSmithClient.updateRun(runId, {
+                    error: String(err),
+                    end_time: Date.now(),
+                });
+            } catch (tracingErr) {
+                logger.warn(`Failed to update LangSmith error run: ${tracingErr instanceof Error ? tracingErr.message : String(tracingErr)}`);
+            }
+        }
         throw err;
     }
 }
